@@ -1,0 +1,27 @@
+{
+  "name": "he-thong-phan-tich-fullstack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hệ thống phân tích dữ liệu học tập - Full Stack Node.js/Express + SQLite",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "stop": "powershell -Command \"Stop-Process -Name node -Force -ErrorAction SilentlyContinue\"",
+    "restart": "powershell -Command \"Stop-Process -Name node -Force -ErrorAction SilentlyContinue\"; node src/server.js",
+    "dev": "nodemon src/server.js",
+    "seed": "node scripts/seed.js",
+    "db:export": "node scripts/export-sql.js",
+    "db:import": "node scripts/import-sql.js",
+    "test:smoke": "node tests/smoke-test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  }
+}
