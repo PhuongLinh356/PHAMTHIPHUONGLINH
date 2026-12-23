@@ -884,13 +884,19 @@ scheduleRouter.post('/', route((req, res) => {
 
 // Giảng viên & Admin: Đổi lịch / Báo dạy bù trực tiếp theo mã môn học (course_code)
 scheduleRouter.post('/change-slot', route((req, res) => {
-  const { course_code, day_of_week, start_time, end_time, room, note = '', semester = 'Học kỳ 1' } = req.body || {};
+  const { course_code, day_of_week, start_time, end_time, room, note = '', semester = 'Học kỳ 1', teacher_code = '' } = req.body || {};
   if (!course_code) {
     return res.status(400).json({ error: 'Thiếu mã môn học.' });
   }
   const course = db.prepare('SELECT id, course_name FROM courses WHERE course_code = ?').get(course_code);
   if (!course) {
     return res.status(404).json({ error: 'Không tìm thấy môn học ' + course_code });
+  }
+
+  let teacherId = null;
+  if (teacher_code && String(teacher_code).trim()) {
+    const tRow = db.prepare('SELECT id FROM teachers WHERE UPPER(teacher_code) = UPPER(?)').get(String(teacher_code).trim());
+    if (tRow) teacherId = tRow.id;
   }
 
   const targetDay = Number(day_of_week) || 2;
@@ -918,20 +924,57 @@ scheduleRouter.post('/change-slot', route((req, res) => {
     }
   }
 
-  const existing = db.prepare('SELECT id FROM schedules WHERE course_id = ?').get(course.id);
+  let savedId;
+  let existing = null;
+  if (teacherId) {
+    existing = db.prepare('SELECT id FROM schedules WHERE course_id = ? AND semester = ? AND teacher_id = ?').get(course.id, semester, teacherId);
+  }
+  if (!existing && !teacherId) {
+    existing = db.prepare('SELECT id FROM schedules WHERE course_id = ? AND semester = ?').get(course.id, semester);
+  }
   if (existing) {
     db.prepare(`
       UPDATE schedules 
-      SET day_of_week = ?, start_time = ?, end_time = ?, room = ?, semester = ?, note = ?
+      SET day_of_week = ?, start_time = ?, end_time = ?, room = ?, semester = ?, note = ?, teacher_id = COALESCE(?, teacher_id)
       WHERE id = ?
-    `).run(targetDay, targetStart, targetEnd, targetRoom, semester, note || '', existing.id);
+    `).run(targetDay, targetStart, targetEnd, targetRoom, semester, note || '', teacherId, existing.id);
+    savedId = existing.id;
   } else {
-    db.prepare(`
-      INSERT INTO schedules(course_id, day_of_week, start_time, end_time, room, semester, note)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(course.id, targetDay, targetStart, targetEnd, targetRoom, semester, note || '');
+    const info = db.prepare(`
+      INSERT INTO schedules(course_id, teacher_id, day_of_week, start_time, end_time, room, semester, note)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(course.id, teacherId, targetDay, targetStart, targetEnd, targetRoom, semester, note || '');
+    savedId = info.lastInsertRowid;
   }
-  res.json({ success: true, message: 'Lịch học trống! Hệ thống đã đồng ý và cập nhật lịch giảng dạy thành công.' });
+  const savedRow = db.prepare('SELECT * FROM schedules WHERE id = ?').get(savedId);
+  res.json({ success: true, schedule: savedRow, message: 'Lịch học trống! Hệ thống đã đồng ý và cập nhật lịch giảng dạy thành công.' });
+}));
+
+// Xóa lịch dạy bù theo mã môn học (đặt trước route /:id để khớp chính xác)
+scheduleRouter.delete('/makeup/:courseCode', route((req, res) => {
+  const code = String(req.params.courseCode || '').trim().toUpperCase();
+  const semester = req.query && req.query.semester ? String(req.query.semester).trim() : '';
+  const teacherCode = req.query && req.query.teacher_code ? String(req.query.teacher_code).trim().toUpperCase() : '';
+  const course = db.prepare('SELECT id FROM courses WHERE course_code = ?').get(code);
+  if (!course) {
+    return res.json({ success: true, deleted: 0 });
+  }
+  let teacherId = null;
+  if (teacherCode) {
+    const tRow = db.prepare('SELECT id FROM teachers WHERE UPPER(teacher_code) = ?').get(teacherCode);
+    if (tRow) teacherId = tRow.id;
+  }
+  let info;
+  if (semester && teacherId) {
+    info = db.prepare("DELETE FROM schedules WHERE course_id = ? AND semester = ? AND (teacher_id = ? OR teacher_id IS NULL) AND TRIM(COALESCE(note, '')) != ''").run(course.id, semester, teacherId);
+  } else if (semester) {
+    info = db.prepare("DELETE FROM schedules WHERE course_id = ? AND semester = ? AND TRIM(COALESCE(note, '')) != ''").run(course.id, semester);
+  } else if (teacherId) {
+    info = db.prepare("DELETE FROM schedules WHERE course_id = ? AND (teacher_id = ? OR teacher_id IS NULL) AND TRIM(COALESCE(note, '')) != ''").run(course.id, teacherId);
+  } else {
+    info = db.prepare("DELETE FROM schedules WHERE course_id = ? AND TRIM(COALESCE(note, '')) != ''").run(course.id);
+  }
+  res.json({ success: true, deleted: info.changes || 0, message: 'Đã xóa lịch dạy bù khỏi cơ sở dữ liệu.' });
 }));
 
 // Cập nhật lịch học theo id
